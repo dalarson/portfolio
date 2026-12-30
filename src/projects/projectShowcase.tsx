@@ -1,5 +1,5 @@
 import React from 'react';
-import { Project } from '../types/SanityTypes'; // The interface we created earlier
+import type { Project } from '../content/types';
 import { CloudDemo } from './cloudDemo';
 import { RepoDemo } from './repoDemo';
 

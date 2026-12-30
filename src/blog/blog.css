@@ -35,6 +35,10 @@
   overflow-wrap: anywhere;
 }
 
+.blog-body :is(h2, h3) {
+    scroll-margin-top: 90px;
+}
+
 .blog-body img,
 .blog-body table {
   max-width: 100%;

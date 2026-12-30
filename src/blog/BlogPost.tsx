@@ -2,10 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Alert, Anchor, Badge, Box, Button, Container, Divider, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core'
 import { IconArrowLeft, IconArrowRight, IconBrandLinkedin, IconBrandX, IconCheck, IconLink } from '@tabler/icons-react'
-import { imageSrcSet, imageUrl } from '../sanity/image'
-import { fetchPostBySlug, fetchRelatedPosts } from '../sanity/queries'
-import type { Post, PostSummary } from '../sanity/types'
-import { buildHeadingIds, extractHeadings } from './headings'
+import { fetchPostBySlug } from '../content/queries'
+import type { Post } from '../content/types'
+import { extractHeadings } from './headings'
 import { formatDate } from './format'
 import { CategoryBadges, PostCard } from './PostCard'
 import PostBody from './PostBody'
@@ -30,7 +29,6 @@ function NotFound() {
 
 function BlogPostView({ slug }: { slug: string }) {
     const [state, setState] = useState<State>({ status: 'loading' })
-    const [related, setRelated] = useState<PostSummary[]>([])
     const [copied, setCopied] = useState(false)
 
     useEffect(() => {
@@ -40,7 +38,6 @@ function BlogPostView({ slug }: { slug: string }) {
             .then((post) => {
                 if (!post) return setState({ status: 'notfound' })
                 setState({ status: 'ready', post })
-                fetchRelatedPosts(post, 3, { signal: controller.signal }).then(setRelated).catch(() => {})
             })
             .catch((e) => {
                 if (controller.signal.aborted) return
@@ -59,7 +56,7 @@ function BlogPostView({ slug }: { slug: string }) {
 
     const headings = useMemo(() => {
         if (!post) return []
-        return extractHeadings(post.body, buildHeadingIds(post.body))
+        return extractHeadings(post.body)
     }, [post])
 
     if (state.status === 'notfound') return <NotFound />
@@ -90,6 +87,7 @@ function BlogPostView({ slug }: { slug: string }) {
         )
     }
 
+    const related = post.related
     const url = typeof window !== 'undefined' ? window.location.href : ''
     const copy = async () => {
         try {
@@ -125,11 +123,9 @@ function BlogPostView({ slug }: { slug: string }) {
                             : ''}
                     </Text>
                 </Stack>
-                {post.coverImage?.asset && (
+                {post.coverImage && (
                     <img
-                        src={imageUrl(post.coverImage, 1200, 675)}
-                        srcSet={imageSrcSet(post.coverImage, [600, 900, 1200], 16 / 9)}
-                        sizes="(max-width: 800px) 100vw, 760px"
+                        src={post.coverImage.url}
                         alt={post.coverImage.alt ?? ''}
                         width={1200}
                         height={675}
@@ -141,7 +137,7 @@ function BlogPostView({ slug }: { slug: string }) {
             <div className="blog-post-layout">
                 <TableOfContents headings={headings} />
                 <article className="blog-post-main">
-                    <PostBody body={post.body} />
+                    <PostBody body={post.body} headings={headings} />
 
                     <Divider my="xl" />
 

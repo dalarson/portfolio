@@ -1,16 +1,11 @@
-import type { PortableTextBlock } from '@portabletext/types'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { toString } from 'mdast-util-to-string'
 
 export interface Heading {
     id: string
     text: string
     level: 2 | 3
-}
-
-const HEADING_STYLES = ['h1', 'h2', 'h3', 'h4']
-
-function blockText(block: PortableTextBlock): string {
-    const children = (block as { children?: { text?: string }[] }).children ?? []
-    return children.map((c) => c.text ?? '').join('')
+    offset: number
 }
 
 function slugify(text: string): string {
@@ -24,27 +19,17 @@ function slugify(text: string): string {
     )
 }
 
-/** Deterministic, per-article unique heading IDs keyed by block _key. */
-export function buildHeadingIds(body: PortableTextBlock[]): Map<string, string> {
-    const used = new Map<string, number>()
-    const ids = new Map<string, string>()
-    for (const block of body) {
-        if (block._type !== 'block' || !HEADING_STYLES.includes(block.style ?? '')) continue
-        const base = slugify(blockText(block))
-        const count = used.get(base) ?? 0
-        used.set(base, count + 1)
-        ids.set(block._key ?? '', count === 0 ? base : `${base}-${count + 1}`)
-    }
-    return ids
-}
-
-export function extractHeadings(body: PortableTextBlock[], ids: Map<string, string>): Heading[] {
+export function extractHeadings(body: string): Heading[] {
     const headings: Heading[] = []
-    for (const block of body) {
-        if (block._type !== 'block' || (block.style !== 'h2' && block.style !== 'h3')) continue
-        const id = ids.get(block._key ?? '')
-        const text = blockText(block).trim()
-        if (id && text) headings.push({ id, text, level: block.style === 'h2' ? 2 : 3 })
+    const used = new Set<string>()
+    for (const block of fromMarkdown(body).children) {
+        if (block.type !== 'heading' || (block.depth !== 2 && block.depth !== 3)) continue
+        const text = toString(block).trim()
+        const base = slugify(text)
+        let id = base
+        for (let i = 2; used.has(id); i++) id = `${base}-${i}`
+        used.add(id)
+        headings.push({ id, text, level: block.depth, offset: block.position!.start.offset! })
     }
     return headings
 }
