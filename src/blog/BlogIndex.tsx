@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Alert, Box, Button, Container, Group, Loader, Skeleton, Stack, Text, Title } from '@mantine/core'
 import { IconAlertCircle } from '@tabler/icons-react'
-import { fetchCategories, fetchFeaturedPost, fetchPosts } from '../sanity/queries'
-import type { Category, PostSummary } from '../sanity/types'
+import { fetchPosts } from '../content/queries'
+import type { Category, PostSummary } from '../content/types'
 import { PostCard } from './PostCard'
 import './blog.css'
 
@@ -24,10 +24,6 @@ export default function BlogIndex() {
 
     useEffect(() => {
         document.title = 'Blog | David Larson'
-        const controller = new AbortController()
-        fetchCategories({ signal: controller.signal }).then(setCategories).catch(() => { })
-        fetchFeaturedPost({ signal: controller.signal }).then(setFeatured).catch(() => { })
-        return () => controller.abort()
     }, [])
 
     useEffect(() => {
@@ -36,7 +32,9 @@ export default function BlogIndex() {
         setLoading(true)
         setError(false)
         fetchPosts(category, 0, { signal: controller.signal })
-            .then(({ posts, total }) => {
+            .then(({ posts, total, categories, featured }) => {
+                setCategories(categories)
+                setFeatured(featured)
                 setPosts(posts)
                 setTotal(total)
                 setLoaded(posts.length)

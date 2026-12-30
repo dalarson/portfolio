@@ -1,10 +1,5 @@
-import type { PortableTextBlock } from '@portabletext/types'
-
-export interface SanityImageSource {
-    _type?: 'image'
-    asset: { _ref: string; _type: 'reference' }
-    hotspot?: unknown
-    crop?: unknown
+interface PublicImage {
+    url: string
     alt?: string
 }
 
@@ -23,7 +18,7 @@ export interface PostSummary {
     excerpt: string
     publishedAt: string
     updatedAt?: string
-    coverImage?: SanityImageSource
+    coverImage?: PublicImage | null
     categories: Category[]
     readingMinutes: number
 }
@@ -34,7 +29,8 @@ export interface PostNeighbor {
 }
 
 export interface Post extends PostSummary {
-    body: PortableTextBlock[]
+    body: string
+    related: PostSummary[]
     tags?: string[]
     author?: string
     seoTitle?: string
@@ -47,5 +43,11 @@ export interface UpcomingProject {
     _id: string
     title: string
     description: string
-    image?: SanityImageSource
+    image?: PublicImage | null
 }
+
+export type Project = {
+    _id: string
+    title: string
+    description: string
+} & ({ projectType: 'cloud'; liveUrl: string } | { projectType: 'repo'; githubUrl: string })

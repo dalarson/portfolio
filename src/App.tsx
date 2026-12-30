@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import TopBar from './components/TopBar'
 import Resume from './components/Resume'
@@ -7,6 +8,8 @@ import './App.css'
 import { Projects } from './projects/projects'
 import BlogIndex from './blog/BlogIndex'
 import BlogPost from './blog/BlogPost'
+
+const Archive = lazy(() => import('./archive/Archive'))
 
 type Tab = 'home' | 'projects' | 'resume'
 
@@ -55,6 +58,10 @@ function Home() {
 }
 
 export default function App() {
+  const { pathname } = useLocation()
+  if (pathname === '/admin' || pathname === '/admin/') {
+    return <Suspense fallback="Loading archive…"><Archive /></Suspense>
+  }
   return (
     <Box style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       <TopBar />

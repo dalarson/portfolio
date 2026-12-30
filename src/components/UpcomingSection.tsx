@@ -1,42 +1,19 @@
-import { useEffect, useState } from 'react'
-import { Card, Loader, SimpleGrid, Stack, Text, Title } from '@mantine/core'
-import { fetchUpcoming } from '../sanity/queries'
-import { imageSrcSet, imageUrl } from '../sanity/image'
-import type { UpcomingProject } from '../sanity/types'
+import { Card, SimpleGrid, Stack, Text, Title } from '@mantine/core'
+import type { UpcomingProject } from '../content/types'
 
-export function UpcomingSection() {
-    const [items, setItems] = useState<UpcomingProject[]>([])
-    const [loading, setLoading] = useState(true)
-
-    useEffect(() => {
-        const controller = new AbortController()
-        fetchUpcoming({ signal: controller.signal })
-            .then((data) => {
-                setItems(data)
-                setLoading(false)
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) setLoading(false)
-            })
-        return () => controller.abort()
-    }, [])
-
+export function UpcomingSection({ items }: { items: UpcomingProject[] }) {
     return (
         <Stack gap="xl" pt="md">
                 <Text c="dimmed" ta="center">A sneak peek at what I'm planning to build next.</Text>
-                {loading ? (
-                    <Loader size="sm" mx="auto" />
-                ) : items.length === 0 ? (
+                {items.length === 0 ? (
                     <Text c="dimmed" ta="center">Nothing here yet. Check back soon.</Text>
                 ) : (
                     <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="lg">
                         {items.map((item) => (
                             <Card key={item._id} withBorder radius="md" padding={0}>
-                                {item.image?.asset && (
+                                {item.image && (
                                     <img
-                                        src={imageUrl(item.image, 600, 338)}
-                                        srcSet={imageSrcSet(item.image, [320, 480, 640], 16 / 9)}
-                                        sizes="(max-width: 768px) 100vw, 400px"
+                                        src={item.image.url}
                                         alt={item.image.alt ?? item.title}
                                         loading="lazy"
                                         style={{ width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', display: 'block' }}

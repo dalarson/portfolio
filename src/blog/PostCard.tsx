@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Badge, Box, Group, Text, Title } from '@mantine/core'
-import { imageSrcSet, imageUrl } from '../sanity/image'
-import type { Category, PostSummary } from '../sanity/types'
+import type { Category, PostSummary } from '../content/types'
 import { formatMeta } from './format'
 import './blog.css'
 
@@ -19,7 +18,6 @@ export function CategoryBadges({ categories }: { categories?: Category[] }) {
 }
 
 export function PostCard({ post, featured = false }: { post: PostSummary; featured?: boolean }) {
-    const width = featured ? 1200 : 600
     return (
         <Box
             component={Link}
@@ -27,12 +25,10 @@ export function PostCard({ post, featured = false }: { post: PostSummary; featur
             className="blog-card"
             style={{ border: '1px solid var(--border)' }}
         >
-            {post.coverImage?.asset ? (
+            {post.coverImage ? (
                 <img
                     className="blog-card-image"
-                    src={imageUrl(post.coverImage, width, Math.round((width * 9) / 16))}
-                    srcSet={imageSrcSet(post.coverImage, featured ? [600, 900, 1200] : [320, 480, 640], 16 / 9)}
-                    sizes={featured ? '(max-width: 1100px) 100vw, 1100px' : '(max-width: 768px) 100vw, 360px'}
+                    src={post.coverImage.url}
                     alt={post.coverImage.alt ?? ''}
                     loading={featured ? 'eager' : 'lazy'}
                 />
