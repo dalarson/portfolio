@@ -2,7 +2,7 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import { database } from './handler'
-import { mediaStore } from './media'
+import { readImage } from './media'
 
 interface Category {
   _id: string
@@ -77,13 +77,8 @@ export async function publicHandler(req: HttpRequest, context: InvocationContext
   if (req.method !== 'GET') return { headers, status: 405 }
   try {
     if (section === 'media') {
-      if (!z.uuid().safeParse(key).success) return missing
-      const { rows } = await database().query(`
-        SELECT a.object_key, a.sha256 FROM public_content p JOIN assets a ON a.id=p.image_id
-        WHERE p.image_id=$1 AND a.mime_type='image/jpeg' LIMIT 1`, [key])
-      if (!rows.length) return missing
-      const body = await mediaStore().read(rows[0].object_key, rows[0].sha256)
-      return { headers: { ...headers, 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff' }, body }
+      if (!key || !z.uuid().safeParse(key).success) return missing
+      return await readImage(database(), key, false) ?? missing
     }
     const jsonBody = await published(database(), section, key, req.query)
     return jsonBody ? { headers, jsonBody } : missing

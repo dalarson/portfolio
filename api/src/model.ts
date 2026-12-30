@@ -1,6 +1,9 @@
 export const types = ['project', 'post', 'note', 'reference', 'experience', 'milestone', 'idea'] as const
 export const statuses = ['private', 'draft', 'archived', 'published'] as const
 export const relations = ['related_to', 'part_of', 'references', 'inspired_by', 'documents'] as const
+export const imageLimit = 5 * 1024 * 1024
+export const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
+export const imagePath = /^\/api\/public\/media\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/
 
 export interface Link {
   target: string
@@ -15,6 +18,7 @@ export interface Draft {
   body: string
   tags: string[]
   links: Link[]
+  cover?: { id: string; alt: string } | null
 }
 
 export interface Item extends Draft {

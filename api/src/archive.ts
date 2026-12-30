@@ -2,7 +2,25 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
 import { z } from 'zod'
-import { relations, statuses, types, type Draft, type Row, type Publication } from './model'
+import { imagePath, relations, statuses, types, type Draft, type Row, type Publication } from './model'
+
+async function inlineImages(body: string) {
+  const { fromMarkdown } = await import('mdast-util-from-markdown')
+  const { visit } = await import('unist-util-visit')
+  const ids = new Set<string>()
+  const tree = fromMarkdown(body)
+  const definitions = new Map<string, string>()
+  visit(tree, 'definition', node => {
+    if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
+  })
+  visit(tree, node => {
+    const url = node.type === 'image' ? node.url :
+      node.type === 'imageReference' ? definitions.get(node.identifier) : undefined
+    const id = url && imagePath.exec(url)?.[1]
+    if (id) ids.add(id)
+  })
+  return [...ids]
+}
 
 const fields = z.strictObject({
   title: z.string().trim().min(1).max(300),
@@ -10,6 +28,7 @@ const fields = z.strictObject({
   status: z.enum(statuses),
   summary: z.string().max(2000),
   body: z.string().max(500000),
+  cover: z.strictObject({ id: z.uuid(), alt: z.string().max(300) }).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(60).toLowerCase()).max(50)
     .transform(tags => [...new Set(tags)]),
   links: z.array(z.strictObject({ target: z.uuid(), kind: z.enum(relations) })).max(100),
@@ -127,7 +146,8 @@ export function archive(pool: Pool) {
         throw new ArchiveError(400, 'A summary is required, and posts must have a body.')
       }
       if (previous && previous.slug !== slug) throw new ArchiveError(409, 'The existing public slug must be preserved.')
-      if (data.includeImage && !previous?.imageId) throw new ArchiveError(400, 'No approved image is available.')
+      const imageId = post && item.cover !== undefined ? item.cover?.id : previous?.imageId
+      if (data.includeImage && !imageId) throw new ArchiveError(400, 'No approved image is available.')
 
       const section = post ? 'post' : settings.kind === 'upcoming' ? 'upcoming' : 'project'
       const metadata: Record<string, unknown> = { alt: previous?.metadata.alt }
@@ -141,6 +161,8 @@ export function archive(pool: Pool) {
           return { title, slug: key, _id: key }
         })
         Object.assign(metadata, previous?.section === 'post' ? previous.metadata : {}, {
+          alt: data.includeImage ? item.cover?.alt ?? previous?.metadata.alt : undefined,
+          inlineImages: await inlineImages(item.body),
           author: settings.author, featured: settings.featured, tags: settings.tags, categories,
           updatedAt: previous ? new Date().toISOString() : undefined,
         })
@@ -157,7 +179,7 @@ export function archive(pool: Pool) {
       await tx.execute(sql`
         INSERT INTO publications(content_id,revision,section,slug,published_at,metadata,image_id)
         VALUES (${id},${data.revision},${section},${slug},now(),${JSON.stringify(metadata)},
-          ${data.includeImage ? previous?.imageId : null})
+          ${data.includeImage ? imageId : null})
         ON CONFLICT (content_id) DO UPDATE SET revision=excluded.revision,section=excluded.section,
           metadata=excluded.metadata,image_id=excluded.image_id`)
       await tx.execute(sql`UPDATE content_items SET status='published',updated_at=clock_timestamp() WHERE id=${id}`)
@@ -173,6 +195,16 @@ export function archive(pool: Pool) {
     const { title, type, status, summary, body, tags, links } = data
     if (!id && status === 'published') throw new ArchiveError(400, 'Publication requires explicit approval.')
     const snapshot: Draft = { title, type, status, summary, body, tags, links }
+    if (type === 'post') {
+      snapshot.cover = data.cover
+      const ids = new Set(await inlineImages(body))
+      if (data.cover) ids.add(data.cover.id)
+      if (ids.size) {
+        const images = await db.execute(sql`SELECT id FROM assets WHERE id IN
+          (SELECT jsonb_array_elements_text(${JSON.stringify([...ids])}::jsonb)::uuid)`)
+        if (images.rows.length !== ids.size) throw new ArchiveError(400, 'An article image is missing. Upload it again.')
+      }
+    }
     return db.transaction(async tx => {
       const result = await tx.execute<{ id: string; revision: number }>(
         id && 'revision' in data

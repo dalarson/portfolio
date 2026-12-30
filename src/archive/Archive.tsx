@@ -1,18 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Alert, Anchor, Badge, Button, Checkbox, Group, Modal, Paper, Select, Stack, Text, Textarea, TextInput, Title } from '@mantine/core'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, Anchor, Badge, Button, Checkbox, FileButton, Group, Modal, Paper, Select, Stack, Text, Textarea, TextInput, Title } from '@mantine/core'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
-import { relations, statuses, types, type Detail, type Draft, type Item, type Link, type Row } from '../../api/src/model'
+import { imageLimit, imageTypes, relations, statuses, types, type Detail, type Draft, type Item, type Link, type Row } from '../../api/src/model'
+import { ArticleImage } from '../blog/PostBody'
 import './archive.css'
 import PublicationControls from './PublicationControls'
 
 const empty: Draft = { title: '', type: 'note', status: 'private', summary: '', body: '', tags: [], links: [] }
-const endpoint = '/api/admin/records'
+const endpoint = '/api/admin'
 
 class LocalSignInRequired extends Error {}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(endpoint + path, { cache: 'no-store', ...options })
+  if (response.status === 413) throw new Error('Upload too large. Images must be 5 MB or smaller.')
   if (import.meta.env.DEV && response.status === 401) throw new LocalSignInRequired('Sign in locally in another tab, then retry.')
   if ([401, 403].includes(response.status)) throw new Error('Owner access required. Sign in again in another tab, then retry.')
   if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -44,11 +46,11 @@ function Workspace() {
   if (status) params.set('status', status)
   const list = useQuery({
     queryKey: ['list', filters],
-    queryFn: ({ signal }) => request<{ items: Row[]; more: boolean }>(`?${params}`, { signal }),
+    queryFn: ({ signal }) => request<{ items: Row[]; more: boolean }>(`/records?${params}`, { signal }),
   })
   const record = useQuery({
     queryKey: ['item', selected, editorKey],
-    queryFn: ({ signal }) => request<Detail>(`/${selected}`, { signal }),
+    queryFn: ({ signal }) => request<Detail>(`/records/${selected}`, { signal }),
     enabled: !!selected,
     // Keep the revision paired with the editor's original values until an explicit reload.
     staleTime: Infinity,
@@ -149,6 +151,21 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
   const [error, setError] = useState('')
   const [kind, setKind] = useState<Link['kind']>('related_to')
   const [neighbors, setNeighbors] = useState(detail?.neighbors ?? [])
+  const markdown = useRef<HTMLTextAreaElement>(null)
+  const cover = draft.cover === undefined && detail?.publication?.section === 'post' && detail.publication.imageId
+    ? { id: detail.publication.imageId, alt: detail.publication.metadata.alt ?? '' } : draft.cover
+
+  async function upload(file: File, placement: 'cover' | 'inline') {
+    if (file.size > imageLimit || !imageTypes.includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP up to 5 MB.')
+    const cursor = markdown.current?.selectionStart ?? draft.body.length
+    const { id } = await request<{ id: string }>('/media', { method: 'POST', body: file })
+    if (placement === 'cover') {
+      edit({ cover: { id, alt: '' } })
+    } else {
+      const text = `\n\n![Image description](/api/public/media/${id})\n\n`
+      edit({ body: draft.body.slice(0, cursor) + text + draft.body.slice(cursor) })
+    }
+  }
 
   function edit(patch: Partial<Draft>) {
     setDraft({ ...draft, ...patch })
@@ -171,10 +188,11 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
     const { title, type, status, summary, body, links } = draft
     if (detail?.liveRevision && status !== 'published' &&
       !window.confirm('Saving this status will also remove the public version. Continue?')) return
-    const saved = await request<Item>(current ? `/${current.id}` : '', {
+    const saved = await request<Item>(current ? `/records/${current.id}` : '/records', {
       method: current ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, type, status, summary, body, links, revision: current?.revision, version: detail?.version,
+      body: JSON.stringify({ title, type, status, summary, body, links, cover: type === 'post' ? cover : undefined,
+        revision: current?.revision, version: detail?.version,
         tags: tags.split(',').map(t => t.trim()).filter(Boolean) }),
     })
     open(saved.id, 'Saved')
@@ -184,7 +202,7 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
     if (!detail || dirty) return
     setBusy(true)
     try {
-      await request(`/${detail.item.id}`, {
+      await request(`/records/${detail.item.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, version: detail.version, revision: detail.item.revision, ...options }),
@@ -215,12 +233,31 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
             onChange={value => edit({ status: statuses.find(s => s === value) ?? draft.status })} />
         </Group>
         <Textarea label="Summary" maxLength={2000} value={draft.summary} onChange={e => edit({ summary: e.target.value })} />
+        {draft.type === 'post' && <Stack gap="xs">
+          <Group>
+            {(['cover', 'inline'] as const).map(placement =>
+              <FileButton key={placement} accept={imageTypes.join(',')} onChange={file => {
+                if (file) void run(() => upload(file, placement))
+              }}>
+                {props => <Button {...props} type="button" disabled={busy || (placement === 'inline' && preview)} variant="light">
+                  {placement === 'cover' ? cover ? 'Replace cover' : 'Upload cover' : 'Insert inline image'}
+                </Button>}
+              </FileButton>)}
+          </Group>
+          <Text size="xs" c="dimmed">JPEG, PNG or WebP up to 5 MB. Place the cursor in Markdown to insert an image, then edit its description in brackets.</Text>
+          {cover && <>
+            <img src={`/api/admin/media/${cover.id}`} alt={cover.alt} style={{ maxHeight: 200, maxWidth: '100%', objectFit: 'contain' }} />
+            <TextInput label="Cover alt text" maxLength={300} value={cover.alt}
+              onChange={e => edit({ cover: { ...cover, alt: e.target.value } })} />
+            <Button type="button" variant="subtle" onClick={() => edit({ cover: null })}>Remove cover</Button>
+          </>}
+        </Stack>}
         <Group justify="space-between">
           <Text fw={500} size="sm">Markdown</Text>
           <Button type="button" variant="light" size="xs" onClick={() => setPreview(!preview)}>{preview ? 'Edit' : 'Preview'}</Button>
         </Group>
-        {preview ? <div className="archive-preview"><Markdown skipHtml components={{ img: ({ alt }) => <span>{alt}</span> }}>{draft.body}</Markdown></div> :
-          <Textarea aria-label="Markdown body" rows={12} maxLength={500000} value={draft.body} onChange={e => edit({ body: e.target.value })} />}
+        {preview ? <div className="archive-preview"><Markdown skipHtml components={{ img: ({ src, alt }) => <ArticleImage src={src} alt={alt} preview /> }}>{draft.body}</Markdown></div> :
+          <Textarea ref={markdown} aria-label="Markdown body" rows={12} maxLength={500000} value={draft.body} onChange={e => edit({ body: e.target.value })} />}
         <TextInput label="Tags" placeholder="Comma-separated" value={tags} onChange={e => { setTags(e.target.value); changed() }} />
         <Group grow>
           <Select label="Relationship" data={[...relations]} value={kind} allowDeselect={false}
@@ -249,8 +286,8 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
           onChange={revision => {
             if (!revision || !window.confirm('Replace the current editor contents with this revision?')) return
             void run(async () => {
-              const old = await request<Detail>(`/${current.id}?revision=${revision}`)
-              edit({ ...old.item, status: current.status })
+              const old = await request<Detail>(`/records/${current.id}?revision=${revision}`)
+              edit({ ...old.item, cover: old.item.cover ?? null, status: current.status })
               setTags(old.item.tags.join(', '))
               setNeighbors(old.neighbors)
             })
@@ -276,7 +313,7 @@ function DeleteRecord({ detail, dirty, busy, setBusy, open }: Pick<EditorProps, 
     if (blocked || !confirmed || title !== item.title) return
     setBusy(true)
     try {
-      await request(`/${item.id}`, {
+      await request(`/records/${item.id}`, {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, confirmed, revision: item.revision, version }),
       })

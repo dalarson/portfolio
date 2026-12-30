@@ -13,7 +13,7 @@ exports.localArchive = function localArchive(databaseUrl, loadHandler = async is
 
   return function middleware(req, res, next) {
     const url = new URL(req.url, 'http://localhost')
-    const match = /^\/api\/admin\/records(?:\/([^/]+))?\/?$/.exec(url.pathname)
+    const match = /^\/api\/admin\/(records|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
     const publicRoute = /^\/api\/public\/(projects|posts|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
     const login = url.pathname === '/.auth/login/github'
     const logout = url.pathname === '/.auth/logout'
@@ -46,14 +46,14 @@ exports.localArchive = function localArchive(databaseUrl, loadHandler = async is
       let size = 0
       for await (const chunk of req) {
         size += chunk.length
-        if (size > 4 * 1024 * 1024) return res.writeHead(413).end()
+        if (size > (match?.[1] === 'media' ? 5 : 4) * 1024 * 1024) return res.writeHead(413).end()
         chunks.push(chunk)
       }
       const request = new HttpRequest({
         method: req.method,
         url: origin + req.url,
         query: Object.fromEntries(url.searchParams),
-        params: publicRoute ? { section: publicRoute[1], key: publicRoute[2] } : match[1] ? { id: match[1] } : {},
+        params: publicRoute ? { section: publicRoute[1], key: publicRoute[2] } : { resource: match[1], id: match[2] },
         headers: {
           'x-ms-client-principal': principal,
           'content-type': req.headers['content-type'] ?? '',

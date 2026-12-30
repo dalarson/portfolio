@@ -28,6 +28,15 @@ withdraws the publication. The reserved slug, type and settings stay associated
 with the record for future publication. Other record types and archived items
 cannot be published.
 
+For posts, use **Upload cover** or place the cursor in Markdown and choose
+**Insert inline image**. Add cover alt text and replace the inline description
+in brackets. Upload still JPEG, PNG or WebP files up to 5 MiB and 40 megapixels.
+The API strips metadata, limits the longest edge to 2560 pixels and stores WebP
+in private R2. Save the post, review the images, then publish. The public API
+serves only images referenced by live publications. Removing an image and
+republishing withdraws access unless another live publication uses it.
+Uploads persist even if you discard the edit; revisions reference assets, not copies.
+
 **Permanent deletion:** Set Status to `archived` and save (this withdraws a live
 publication). Remove incoming links from other records first. Choose **Delete
 permanently…**, type the saved title exactly, acknowledge that deletion cannot be
@@ -96,7 +105,7 @@ resources are not deleted or reconfigured. No Azure settings are changed.
 
 Use Prisma Console's Connect dialog to create PostgreSQL credentials. Apply
 each file in `api/migrations/` once in numeric order with `psql -v ON_ERROR_STOP=1 -f`
-using direct connection settings. Use a restricted **pooled** `postgresql://`
+using direct connection settings. Use a dedicated **pooled** `postgresql://`
 URL for the API, not a `prisma+postgres://` URL. Create separate S3 object
 credentials scoped to this bucket. Do not give the
 app either provisioning token.
@@ -115,7 +124,7 @@ For an initial import, configure `VITE_SANITY_PROJECT_ID` and optionally
 `VITE_SANITY_DATASET` (blog and upcoming only, default `production`). Keep
 `DIRECT_DATABASE_URL`, `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`
 and `R2_SECRET_ACCESS_KEY` in `.env.local`. Use write access to the private
-bucket only for import. Run from the root with the migrations applied:
+bucket for import. Run from the root with the migrations applied:
 
 ```sh
 npm --prefix api run build
@@ -132,8 +141,8 @@ unreferenced private object. Unchanged records are skipped; changed or removed
 source revisions require manual reconciliation. Never use this as a live sync.
 
 Before deploying `main`, set `DATABASE_URL` and the four `R2_` settings above
-on the Static Web App (read-only R2 credentials suffice). Check `/api/public/projects`,
-the workstation image, `/blog/test-post` and `/blog?category=ai-dev`. If a
+on the Static Web App. Check `/api/public/projects`,
+the workstation image, a published article and its category page. If a
 cutover fails, redeploy the prior Sanity-backed revision; do not drop archive
 tables or delete source documents.
 
@@ -145,11 +154,23 @@ Invite the owner's GitHub account with the `owner` role. After accepting, sign
 in via `/.auth/login/github` and copy `clientPrincipal.userId` from `/.auth/me`
 for `ARCHIVE_OWNER_ID` (not the GitHub username). Set `ARCHIVE_ORIGIN` to the
 exact HTTPS site origin without a trailing slash and `DATABASE_URL` to a pooled
-PostgreSQL URL in **server-side** application settings. Use a separate migration
-connection and grant the runtime role only the required table permissions:
-read/write items, read/insert tags and revisions, read/insert/delete joins,
-read/insert/update publications and read `public_content` and `assets`. The API
-does not need access to `sanity_imports`.
+PostgreSQL URL in **server-side** application settings.
+
+1. In Prisma Console, select the database, then **Connection strings > Create
+   connection string**. Enable connection pooling and use this new URL for
+   `DATABASE_URL`. Keep the direct migration URL out of Azure. [Prisma Postgres
+   credentials](https://www.prisma.io/docs/postgres/database/connecting-to-your-database#access-and-permissions)
+   are independently revocable but all have full database access. Keep unrelated
+   data in a different database.
+2. In Cloudflare **R2 > Manage API Tokens**, create a dedicated **Object Read &
+   Write** token for the archive bucket only. Keep public access off. Use the
+   S3 access key ID and secret (not the management API token) as `R2_ACCESS_KEY_ID`
+   and `R2_SECRET_ACCESS_KEY`. Set `R2_ACCOUNT_ID` and `R2_BUCKET_NAME` too.
+3. In Azure Portal, open the Static Web App's **Environment variables** and
+   select **Production**. Save the five settings above plus `ARCHIVE_OWNER_ID`
+   and `ARCHIVE_ORIGIN`. Do not add them to the deployment workflow. If staging
+   values locally, use the ignored `.env.production.local` file.
+
 Keep production settings out of preview environments. Never use `VITE_` for
 these settings. Missing owner configuration denies access.
 

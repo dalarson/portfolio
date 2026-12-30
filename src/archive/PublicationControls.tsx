@@ -26,7 +26,9 @@ export default function PublicationControls({ detail, dirty, busy, publish }: Pr
   const [author, setAuthor] = useState(previous?.author ?? '')
   const [categories, setCategories] = useState(previous?.categories?.map(c => c.title) ?? [])
   const [tags, setTags] = useState(item.tags.filter(t => previous?.tags?.includes(t)))
-  const [includeImage, setIncludeImage] = useState(!!publication?.imageId)
+  const imageId = post && item.cover !== undefined ? item.cover?.id : publication?.imageId
+  const alt = item.cover?.alt ?? previous?.alt
+  const [includeImage, setIncludeImage] = useState(!!imageId)
   const label = liveRevision ? 'Republish' : 'Publish'
   const path = post ? `/blog/${slug}` : '/#projects'
 
@@ -76,14 +78,15 @@ export default function PublicationControls({ detail, dirty, busy, publish }: Pr
             {kind === 'cloud' && <TextInput label="HTTPS demo URL" value={liveUrl} onChange={e => setLiveUrl(e.target.value)} />}
             {kind === 'repo' && <TextInput label="GitHub repository URL" value={githubUrl} onChange={e => setGithubUrl(e.target.value)} />}
           </>}
-          {publication?.imageId && <Checkbox label={`Include current image: ${previous?.alt || item.title}`}
+          {imageId && <Checkbox label={`Include ${post ? 'cover' : 'current image'}: ${alt || item.title}`}
             checked={includeImage} onChange={e => setIncludeImage(e.target.checked)} />}
+          {imageId && includeImage && <img src={`/api/admin/media/${imageId}`} alt={alt ?? ''} style={{ maxHeight: 240, objectFit: 'contain' }} />}
           <Text size="sm" c="dimmed">{post
-            ? 'The title, summary and full article, including Markdown links, will be public. Archive relationships stay private.'
+            ? 'The title, summary and full article, including inline images and Markdown links, will be public. Archive relationships stay private.'
             : 'Only the title, summary and selected project details will be public. Notes, tags and relationships stay private.'}</Text>
           <Title order={3}>{item.title}</Title>
           <Text>{item.summary}</Text>
-          {post && <PostBody body={item.body} headings={extractHeadings(item.body)} />}
+          {post && <PostBody body={item.body} headings={extractHeadings(item.body)} preview />}
         </>}
         {error && <Alert color="red" role="alert">{error}</Alert>}
         <Group justify="flex-end">

@@ -7,6 +7,8 @@ const { published, publicHandler } = require('../dist/public')
 const { handler } = require('../dist/handler')
 const { createServer } = require('node:http')
 const { localArchive } = require('../dev.cjs')
+const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3')
+const sharp = require('sharp')
 
 test('local sign-in only accepts same-origin posts and sign-out invalidates the cookie', async t => {
   const middleware = localArchive()
@@ -214,6 +216,72 @@ test('publishing a post pins the reviewed version, preserves the URL and date, a
   assert.equal((await store.read(other.id)).item.status, 'private')
   await store.publish(id, await review())
   assert.deepEqual((await post()).publishedAt, first.publishedAt)
+})
+
+test('owner uploads are private until the reviewed post references them, and follow the pinned revision', {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async t => {
+  const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  t.after(() => db.end())
+  const store = archive(db)
+  const origin = 'https://example.org'
+  Object.assign(process.env, { DATABASE_URL: process.env.TEST_DATABASE_URL, ARCHIVE_OWNER_ID: 'owner-id',
+    ARCHIVE_ORIGIN: origin, R2_ACCOUNT_ID: 'a'.repeat(32), R2_BUCKET_NAME: 'test',
+    R2_ACCESS_KEY_ID: 'test', R2_SECRET_ACCESS_KEY: 'test' })
+  const objects = new Map()
+  t.mock.method(S3Client.prototype, 'send', async command => {
+    const { Key, Body } = command.input
+    if (command instanceof PutObjectCommand) {
+      objects.set(Key, Body)
+      return {}
+    }
+    return { Body: { transformToByteArray: async () => objects.get(Key) } }
+  })
+  const headers = { origin, 'x-ms-client-principal': Buffer.from(JSON.stringify({
+    identityProvider: 'github', userId: 'owner-id', userRoles: ['owner'],
+  })).toString('base64') }
+  const upload = (bytes, mime = 'image/png', identity = headers) => handler(new HttpRequest({
+    url: `${origin}/api/admin/media`, method: 'POST', params: { resource: 'media' },
+    headers: { ...identity, 'content-type': mime }, body: { bytes },
+  }), new InvocationContext())
+  const read = (id, preview = false) => (preview ? handler : publicHandler)(new HttpRequest({
+    url: `${origin}/api/${preview ? 'admin' : 'public'}/media/${id}`, method: 'GET',
+    params: preview ? { resource: 'media', id } : { section: 'media', key: id },
+    headers: preview ? headers : {},
+  }), new InvocationContext())
+  const pixel = color => sharp({ create: { width: 2, height: 2, channels: 3, background: color } })
+  const png = await pixel('red').png().toBuffer()
+  assert.equal((await upload(png, 'image/png', {})).status, 403)
+  assert.equal((await upload(png, 'image/png', { ...headers, origin: 'https://other.example.org' })).status, 403)
+  assert.equal((await upload(png, 'image/jpeg')).status, 400)
+  assert.equal((await upload(Buffer.from('invalid'))).status, 400)
+  assert.equal((await upload(Buffer.alloc(5 * 1024 * 1024 + 1))).status, 413)
+  assert.equal(objects.size, 0)
+  const cover = (await upload(png)).jsonBody.id
+  assert.equal((await upload(png)).jsonBody.id, cover)
+  const inline = (await upload(await pixel('blue').jpeg().toBuffer(), 'image/jpeg')).jsonBody.id
+  const hidden = (await upload(await pixel('green').webp().toBuffer(), 'image/webp')).jsonBody.id
+  assert.equal((await read(cover, true)).headers['Content-Type'], 'image/webp')
+  const draft = { title: 'Images', type: 'post', status: 'draft', summary: 'Preview', tags: [], links: [],
+    cover: { id: cover, alt: 'Red' }, body: `![Blue](/api/public/media/${inline})\n\n\`![Code](/api/public/media/${hidden})\`` }
+  const { id } = await store.save(draft)
+  const publish = async () => {
+    const { version, item } = await store.read(id)
+    return store.publish(id, { version, revision: item.revision, action: 'publish', slug: id, includeImage: !!item.cover,
+      settings: { kind: 'post', author: '', featured: false, tags: [], categories: [] } })
+  }
+  for (const key of [cover, inline]) assert.equal((await read(key)).status, 404)
+  await publish()
+  assert.deepEqual((await published(db, 'posts', id, new URLSearchParams())).coverImage,
+    { url: `/api/public/media/${cover}`, alt: 'Red' })
+  await store.save({ ...draft, status: 'published', revision: 1, cover: null, body: `![Green](/api/public/media/${hidden})` }, id)
+  for (const key of [cover, inline]) assert.ok((await read(key)).body)
+  assert.equal((await read(hidden)).status, 404)
+  await publish()
+  for (const key of [cover, inline]) assert.equal((await read(key)).status, 404)
+  assert.ok((await read(hidden)).body)
+  await store.publish(id, { action: 'unpublish', revision: 2, version: (await store.read(id)).version })
+  assert.equal((await read(hidden)).status, 404)
 })
 
 test('only eligible projects can appear in upcoming and showcase; project notes remain private', {
