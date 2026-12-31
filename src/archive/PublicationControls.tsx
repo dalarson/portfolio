@@ -80,7 +80,7 @@ export default function PublicationControls({ detail, dirty, busy, publish }: Pr
           </>}
           {imageId && <Checkbox label={`Include ${post ? 'cover' : 'current image'}: ${alt || item.title}`}
             checked={includeImage} onChange={e => setIncludeImage(e.target.checked)} />}
-          {imageId && includeImage && <img src={`/api/admin/media/${imageId}`} alt={alt ?? ''} style={{ maxHeight: 240, objectFit: 'contain' }} />}
+          {imageId && includeImage && <img src={`/api/archive/media/${imageId}`} alt={alt ?? ''} style={{ maxHeight: 240, objectFit: 'contain' }} />}
           <Text size="sm" c="dimmed">{post
             ? 'The title, summary and full article, including inline images and Markdown links, will be public. Archive relationships stay private.'
             : 'Only the title, summary and selected project details will be public. Notes, tags and relationships stay private.'}</Text>

@@ -5,7 +5,7 @@ import { imagePath } from '../../api/src/model'
 
 export function ArticleImage({ src, alt, preview }: { src?: string; alt?: string; preview?: boolean }) {
     const id = src && imagePath.exec(src)?.[1]
-    return id ? <img src={preview ? `/api/admin/media/${id}` : src} alt={alt ?? ''} loading="lazy"
+    return id ? <img src={preview ? `/api/archive/media/${id}` : src} alt={alt ?? ''} loading="lazy"
         style={{ maxWidth: '100%', height: 'auto' }} /> : <span>{alt}</span>
 }
 
