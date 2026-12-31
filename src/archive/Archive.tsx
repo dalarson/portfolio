@@ -8,7 +8,7 @@ import './archive.css'
 import PublicationControls from './PublicationControls'
 
 const empty: Draft = { title: '', type: 'note', status: 'private', summary: '', body: '', tags: [], links: [] }
-const endpoint = '/api/admin'
+const endpoint = '/api/archive'
 
 class LocalSignInRequired extends Error {}
 
@@ -246,7 +246,7 @@ function Editor({ detail, rows, open, changed, busy, setBusy, message, dirty }: 
           </Group>
           <Text size="xs" c="dimmed">JPEG, PNG or WebP up to 5 MB. Place the cursor in Markdown to insert an image, then edit its description in brackets.</Text>
           {cover && <>
-            <img src={`/api/admin/media/${cover.id}`} alt={cover.alt} style={{ maxHeight: 200, maxWidth: '100%', objectFit: 'contain' }} />
+            <img src={`${endpoint}/media/${cover.id}`} alt={cover.alt} style={{ maxHeight: 200, maxWidth: '100%', objectFit: 'contain' }} />
             <TextInput label="Cover alt text" maxLength={300} value={cover.alt}
               onChange={e => edit({ cover: { ...cover, alt: e.target.value } })} />
             <Button type="button" variant="subtle" onClick={() => edit({ cover: null })}>Remove cover</Button>

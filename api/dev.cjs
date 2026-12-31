@@ -13,7 +13,7 @@ exports.localArchive = function localArchive(databaseUrl, loadHandler = async is
 
   return function middleware(req, res, next) {
     const url = new URL(req.url, 'http://localhost')
-    const match = /^\/api\/admin\/(records|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
+    const match = /^\/api\/archive\/(records|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
     const publicRoute = /^\/api\/public\/(projects|posts|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
     const login = url.pathname === '/.auth/login/github'
     const logout = url.pathname === '/.auth/logout'

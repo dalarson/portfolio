@@ -10,6 +10,17 @@ const { localArchive } = require('../dev.cjs')
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3')
 const sharp = require('sharp')
 
+test('the archive trigger avoids reserved Functions routes and matches the owner-only SWA rule', t => {
+  const { app } = require('@azure/functions')
+  const routes = require('../../public/staticwebapp.config.json').routes
+  const http = t.mock.method(app, 'http', () => {})
+  require('../dist/index')
+  const [, trigger] = http.mock.calls.find(call => call.arguments[0] === 'archive').arguments
+  assert.doesNotMatch(trigger.route, /^\/?(admin|runtime)/i)
+  const prefix = trigger.route.split('/')[0]
+  assert.deepEqual(routes.find(r => r.route === `/api/${prefix}/*`)?.allowedRoles, ['owner'])
+})
+
 test('local sign-in only accepts same-origin posts and sign-out invalidates the cookie', async t => {
   const middleware = localArchive()
   const server = createServer((req, res) => middleware(req, res, () => res.writeHead(404).end()))
@@ -17,7 +28,7 @@ test('local sign-in only accepts same-origin posts and sign-out invalidates the 
   t.after(() => server.close())
   const origin = `http://127.0.0.1:${server.address().port}`
   const login = origin + '/.auth/login/github'
-  const records = origin + '/api/admin/records'
+  const records = origin + '/api/archive/records'
   const options = { method: 'POST', redirect: 'manual', headers: { origin } }
   assert.equal((await fetch(login, { ...options, headers: { origin: 'https://example.org' } })).status, 403)
   assert.equal((await fetch(records)).status, 401)
@@ -38,7 +49,7 @@ test('only the configured GitHub owner may reach the archive; writes require the
   for (const principal of [null, { ...owner, userId: 'other' }, { ...owner, userRoles: ['authenticated'] },
     { ...owner, identityProvider: 'aad' }, owner]) {
     const req = new HttpRequest({
-      url: 'https://example.org/api/admin/records',
+      url: 'https://example.org/api/archive/records',
       method: principal === owner ? 'POST' : 'GET',
       headers: principal ? { 'x-ms-client-principal': Buffer.from(JSON.stringify(principal)).toString('base64'),
         origin: 'https://other.example.org', 'content-type': 'application/json' } : {},
@@ -88,7 +99,7 @@ test('owner HTTP requests create and retrieve a record, and fail closed after si
       identityProvider: 'github', userId: 'owner-id', userRoles: ['owner'],
     })).toString('base64'),
   }
-  const url = 'https://example.org/api/admin/records'
+  const url = 'https://example.org/api/archive/records'
   const body = { string: JSON.stringify({ title: 'One', type: 'idea', status: 'private',
     body: '', summary: '', tags: [], links: [] }) }
   const call = options => handler(new HttpRequest({ url, ...options }), new InvocationContext())
@@ -241,11 +252,11 @@ test('owner uploads are private until the reviewed post references them, and fol
     identityProvider: 'github', userId: 'owner-id', userRoles: ['owner'],
   })).toString('base64') }
   const upload = (bytes, mime = 'image/png', identity = headers) => handler(new HttpRequest({
-    url: `${origin}/api/admin/media`, method: 'POST', params: { resource: 'media' },
+    url: `${origin}/api/archive/media`, method: 'POST', params: { resource: 'media' },
     headers: { ...identity, 'content-type': mime }, body: { bytes },
   }), new InvocationContext())
   const read = (id, preview = false) => (preview ? handler : publicHandler)(new HttpRequest({
-    url: `${origin}/api/${preview ? 'admin' : 'public'}/media/${id}`, method: 'GET',
+    url: `${origin}/api/${preview ? 'archive' : 'public'}/media/${id}`, method: 'GET',
     params: preview ? { resource: 'media', id } : { section: 'media', key: id },
     headers: preview ? headers : {},
   }), new InvocationContext())

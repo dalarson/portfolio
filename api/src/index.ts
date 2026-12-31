@@ -10,7 +10,7 @@ app.http('publicContent', {
 })
 
 app.http('archive', {
-  route: 'admin/{resource}/{id?}',
+  route: 'archive/{resource}/{id?}',
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
   authLevel: 'anonymous',
   handler,
