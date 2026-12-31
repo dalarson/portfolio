@@ -10,13 +10,15 @@ import PublicationControls from './PublicationControls'
 const empty: Draft = { title: '', type: 'note', status: 'private', summary: '', body: '', tags: [], links: [] }
 const endpoint = '/api/archive'
 
-class LocalSignInRequired extends Error {}
+const login = '/.auth/login/github?post_login_redirect_uri=/admin'
+
+class AccessDenied extends Error {}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(endpoint + path, { cache: 'no-store', ...options })
   if (response.status === 413) throw new Error('Upload too large. Images must be 5 MB or smaller.')
-  if (import.meta.env.DEV && response.status === 401) throw new LocalSignInRequired('Sign in locally in another tab, then retry.')
-  if ([401, 403].includes(response.status)) throw new Error('Owner access required. Sign in again in another tab, then retry.')
+  if (response.status === 401) throw new Error('Signed out. Sign in again in another tab, then retry.')
+  if (response.status === 403 && !options?.method) throw new AccessDenied('Owner access required.')
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('Archive API unavailable. Check the deployment or local API server.')
   }
@@ -29,7 +31,53 @@ export default function Archive() {
   const [client] = useState(() => new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, gcTime: 0 } },
   }))
-  return <QueryClientProvider client={client}><Workspace /></QueryClientProvider>
+  return <QueryClientProvider client={client}><Gate /></QueryClientProvider>
+}
+
+type Principal = { userDetails?: string; userRoles?: string[] }
+
+function Gate() {
+  const me = useQuery({
+    queryKey: ['me'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/.auth/me', { cache: 'no-store', signal })
+      if (!response.ok) throw new Error('Sign-in status unavailable.')
+      const data: { clientPrincipal?: Principal | null } = await response.json()
+      return data.clientPrincipal ?? null
+    },
+  })
+  const anonymous = me.data === null
+  useEffect(() => {
+    if (anonymous && !import.meta.env.DEV) window.location.replace(login)
+  }, [anonymous])
+
+  if (me.data?.userRoles?.includes('owner')) return <Workspace />
+  if (me.data) return <Denied user={me.data.userDetails} />
+  return <main className="archive">
+    <Stack align="center" mt="xl">
+      <Title order={1}>Private archive</Title>
+      {me.error ? <Alert color="red">Could not check sign-in status. Reload to try again.</Alert>
+      : anonymous && import.meta.env.DEV ? <>
+        <Text>Local development uses an emulated owner. Changes are saved to the configured database.</Text>
+        <form method="post" action="/.auth/login/github"><Button type="submit">Sign in locally</Button></form>
+      </> : <Text>{anonymous ? 'Redirecting to GitHub sign-in…' : 'Checking sign-in…'}</Text>}
+    </Stack>
+  </main>
+}
+
+function Denied({ user }: { user?: string }) {
+  return <main className="archive">
+    <Stack align="center" mt="xl">
+      <Title order={1}>Access denied</Title>
+      <Text>{user ? `${user} is` : 'This account is'} not allowed to open this archive.</Text>
+      <Group>
+        <Anchor href="/">Back to the site</Anchor>
+        {import.meta.env.DEV ?
+          <form method="post" action="/.auth/logout"><Button type="submit" variant="subtle">Sign out</Button></form>
+        : <Anchor href="/.auth/logout?post_logout_redirect_uri=/">Sign out</Anchor>}
+      </Group>
+    </Stack>
+  </main>
 }
 
 function Workspace() {
@@ -79,15 +127,7 @@ function Workspace() {
     setFilters({ ...filters, page: 0, ...change })
   }
 
-  if (import.meta.env.DEV && !dirty && list.error instanceof LocalSignInRequired) {
-    return <main className="archive">
-      <Stack align="center" mt="xl">
-        <Title order={1}>Private archive</Title>
-        <Text>Local development uses an emulated owner. Changes are saved to the configured database.</Text>
-        <form method="post" action="/.auth/login/github"><Button type="submit">Sign in locally</Button></form>
-      </Stack>
-    </main>
-  }
+  if (!dirty && list.error instanceof AccessDenied) return <Denied />
 
   return <main className="archive">
     <Group justify="space-between" mb="lg">
@@ -96,7 +136,7 @@ function Workspace() {
         {import.meta.env.DEV ?
           <form method="post" action="/.auth/logout"><Button type="submit" variant="subtle">Sign out</Button></form>
         : <>
-          <Anchor href="/.auth/login/github?post_login_redirect_uri=/admin" target="_blank">Sign in</Anchor>
+          <Anchor href={login} target="_blank">Sign in</Anchor>
           <Anchor href="/.auth/logout">Sign out</Anchor>
         </>}
         <Button onClick={() => open('')} disabled={busy}>New record</Button>

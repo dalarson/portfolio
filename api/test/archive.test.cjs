@@ -19,6 +19,10 @@ test('the archive trigger avoids reserved Functions routes and matches the owner
   assert.doesNotMatch(trigger.route, /^\/?(admin|runtime)/i)
   const prefix = trigger.route.split('/')[0]
   assert.deepEqual(routes.find(r => r.route === `/api/${prefix}/*`)?.allowedRoles, ['owner'])
+  // API callers must get a plain 401, and the anonymous /admin shell must stay reachable to start sign-in.
+  const config = require('../../public/staticwebapp.config.json')
+  assert.equal(config.responseOverrides?.['401'], undefined)
+  assert.equal(routes.some(r => r.route.startsWith('/admin')), false)
 })
 
 test('local sign-in only accepts same-origin posts and sign-out invalidates the cookie', async t => {
@@ -31,14 +35,20 @@ test('local sign-in only accepts same-origin posts and sign-out invalidates the 
   const records = origin + '/api/archive/records'
   const options = { method: 'POST', redirect: 'manual', headers: { origin } }
   assert.equal((await fetch(login, { ...options, headers: { origin: 'https://example.org' } })).status, 403)
-  assert.equal((await fetch(records)).status, 401)
+  const unauthenticated = await fetch(records, { redirect: 'manual' })
+  assert.equal(unauthenticated.status, 401)
+  assert.equal(unauthenticated.headers.get('location'), null)
+  const me = async headers => (await (await fetch(origin + '/.auth/me', { headers })).json()).clientPrincipal
+  assert.equal(await me(), null)
   const response = await fetch(login, options)
   assert.equal(response.status, 303)
   const cookie = response.headers.get('set-cookie').split(';')[0]
   const headers = { origin, cookie }
+  assert.ok((await me({ cookie })).userRoles.includes('owner'))
   assert.equal((await fetch(records, { ...options, headers })).status, 403) // Missing JSON content type
   assert.equal((await fetch(origin + '/.auth/logout', { ...options, headers })).status, 303)
   assert.equal((await fetch(records, { headers })).status, 401)
+  assert.equal(await me({ cookie }), null)
 })
 
 test('only the configured GitHub owner may reach the archive; writes require the correct origin', async () => {
