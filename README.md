@@ -4,24 +4,43 @@
 
 `/admin` manages the archive behind the portfolio. It supports seven record types,
 Markdown preview, full-text search, tags, typed links and version history.
-Use the archive search to populate the relationship picker. Restoring an older
-version loads it into the editor; Save creates another revision. Archiving keeps
-the record searchable. The public site uses `/api/public` to read pinned
-revisions from PostgreSQL and approved images from a private R2 bucket.
-The editor cannot yet upload new media or back up records. Keep independent
+
+The first view is for finding records. Cards sit on a horizontal wheel, grouped
+and colour-coded by type. Scroll, drag, use the arrow keys or the slider to
+spin it, and use the type tabs to jump to a section. Search matches partial
+words; filter by type, status and any number of tags. Press Enter in the search
+box, or select the centred card, to open a record. Small screens and reduced
+motion settings show a grouped card list instead. At most 1000 matching
+records load at once.
+
+**New record** and each card open the editor at `/admin/new` or
+`/admin/records/<id>`. Search in **Link to record** to add a relationship.
+Restoring an older version loads it into the editor; Save creates another
+revision. Archiving keeps the record searchable. The public site uses
+`/api/public` to read pinned revisions from PostgreSQL and approved images from
+a private R2 bucket. The archive does not back up records. Keep independent
 copies of important data.
 
 ### Publishing
 
-Save a post or project with a summary, then select **Publish**. Review the
-saved revision before confirming. Posts require Markdown content and appear
+Posts and projects have a **Publication details** section in the editor: the
+public slug, publish date, image visibility, and for projects the section,
+live demo URL, GitHub repository URL and display order; for posts the author,
+categories, public tags, featured flag and SEO text. These settings are saved
+and versioned with the record, and reach the public site only when you
+publish.
+
+Save a post or project with a summary, then select **Publish** and review what
+will go live before confirming. Posts require Markdown content and appear
 at `/blog/<slug>`. Choose public tags explicitly; archive relationships stay
 private. Projects appear in Works in progress or the project showcase with
 an HTTPS demo or GitHub repository. Project body text is private.
 
 **Save** creates a working revision without replacing the live version.
-**Republish** pins the reviewed revision and settings without making another
-copy of the content. The original URL slug and publication date are retained.
+**Republish** pins the reviewed revision and its saved settings without making
+another copy of the content. The slug cannot change after first publishing.
+The publication date is kept unless you change it; a future date hides the
+item until then.
 **Unpublish** returns the record to draft and withdraws public access, including
 images not shared with another live record. Saving a non-public status also
 withdraws the publication. The reserved slug, type and settings stay associated
@@ -29,8 +48,8 @@ with the record for future publication. Other record types and archived items
 cannot be published.
 
 For posts, use **Upload cover** or place the cursor in Markdown and choose
-**Insert inline image**. Add cover alt text and replace the inline description
-in brackets. Upload still JPEG, PNG or WebP files up to 5 MiB and 40 megapixels.
+**Insert inline image**. Projects have **Upload project image**. Add alt text
+and replace the inline description in brackets. Upload still JPEG, PNG or WebP files up to 5 MiB and 40 megapixels.
 The API strips metadata, limits the longest edge to 2560 pixels and stores WebP
 in private R2. Save the post, review the images, then publish. The public API
 serves only images referenced by live publications. Removing an image and

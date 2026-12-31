@@ -59,8 +59,10 @@ function Home() {
 
 export default function App() {
   const { pathname } = useLocation()
-  if (pathname === '/admin' || pathname === '/admin/') {
-    return <Suspense fallback="Loading archive…"><Archive /></Suspense>
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return <Suspense fallback="Loading archive…">
+      <Routes><Route path="/admin/*" element={<Archive />} /></Routes>
+    </Suspense>
   }
   return (
     <Box style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>

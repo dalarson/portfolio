@@ -19,6 +19,26 @@ export interface Draft {
   tags: string[]
   links: Link[]
   cover?: { id: string; alt: string } | null
+  publication?: PublicationSettings
+}
+
+export const projectSections = ['upcoming', 'cloud', 'repo'] as const
+
+// Saved with the record and applied to the public site on the next publish.
+export interface PublicationSettings {
+  slug: string
+  includeImage: boolean
+  publishedAt: string | null
+  displayOrder: number | null
+  section?: typeof projectSections[number]
+  liveUrl?: string
+  githubUrl?: string
+  author?: string
+  categories?: string[]
+  publicTags?: string[]
+  featured?: boolean
+  seoTitle?: string
+  seoDescription?: string
 }
 
 export interface Item extends Draft {
@@ -27,6 +47,12 @@ export interface Item extends Draft {
 }
 
 export type Row = Pick<Item, 'id' | 'title' | 'type' | 'status'>
+export interface Card extends Row {
+  summary: string
+  tags: string[]
+  updatedAt: string
+}
+export const listLimit = 1000
 export interface Publication {
   section: 'post' | 'project' | 'upcoming'
   slug: string
@@ -42,6 +68,25 @@ export interface Publication {
     categories?: { title: string; slug: string }[]
     tags?: string[]
     alt?: string
+    seoTitle?: string
+    seoDescription?: string
+  }
+}
+
+export function slugify(title: string) {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 120).replace(/^-|-$/g, '')
+}
+
+// Records published before settings were saved with the record only have them on the publication.
+export function stagedPublication({ slug, section, publishedAt, displayOrder, imageId, metadata }: Publication): PublicationSettings {
+  const common = { slug, includeImage: !!imageId, publishedAt, displayOrder }
+  return section === 'post' ? {
+    ...common, author: metadata.author ?? '', categories: metadata.categories?.map(c => c.title) ?? [],
+    publicTags: metadata.tags ?? [], featured: !!metadata.featured,
+    seoTitle: metadata.seoTitle ?? '', seoDescription: metadata.seoDescription ?? '',
+  } : {
+    ...common, section: section === 'upcoming' ? 'upcoming' : metadata.projectType ?? 'upcoming',
+    liveUrl: metadata.liveUrl ?? '', githubUrl: metadata.githubUrl ?? '',
   }
 }
 
