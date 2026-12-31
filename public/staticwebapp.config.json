@@ -1,8 +1,6 @@
 {
   "routes": [
-    { "route": "/api/archive/*", "allowedRoles": ["owner"] },
-    { "route": "/admin", "allowedRoles": ["owner"], "rewrite": "/index.html" },
-    { "route": "/admin/*", "allowedRoles": ["owner"], "rewrite": "/index.html" }
+    { "route": "/api/archive/*", "allowedRoles": ["owner"] }
   ],
   "platform": { "apiRuntime": "node:22" },
   "navigationFallback": {
