@@ -171,6 +171,11 @@ Use the integrated managed API only: the function trusts the platform-provided
 client principal and must not be exposed as a standalone HTTP service.
 The owner-only editor lives at `/admin`, but its API uses `/api/archive/*`
 because Azure Functions reserves route templates beginning with `admin`.
+The `/admin` page itself is public and holds no data: it reads `/.auth/me`,
+sends signed-out visitors to GitHub sign-in and shows an access-denied page to
+accounts without the `owner` role. `/api/archive/*` stays owner-only and
+answers 401 or 403 without redirecting, so do not add a 401 `responseOverrides`
+redirect or role-restrict `/admin` in `staticwebapp.config.json`.
 Invite the owner's GitHub account with the `owner` role. After accepting, sign
 in via `/.auth/login/github` and copy `clientPrincipal.userId` from `/.auth/me`
 for `ARCHIVE_OWNER_ID` (not the GitHub username). Set `ARCHIVE_ORIGIN` to the

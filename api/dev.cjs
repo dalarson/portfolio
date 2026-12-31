@@ -17,7 +17,8 @@ exports.localArchive = function localArchive(databaseUrl, loadHandler = async is
     const publicRoute = /^\/api\/public\/(projects|posts|media)(?:\/([^/]+))?\/?$/.exec(url.pathname)
     const login = url.pathname === '/.auth/login/github'
     const logout = url.pathname === '/.auth/logout'
-    if (!match && !publicRoute && !login && !logout) return next()
+    const me = url.pathname === '/.auth/me'
+    if (!match && !publicRoute && !login && !logout && !me) return next()
 
     res.setHeader('Cache-Control', 'private, no-store')
     const port = req.socket.localPort
@@ -37,6 +38,12 @@ exports.localArchive = function localArchive(databaseUrl, loadHandler = async is
       if (login) sessions.add(token)
       res.setHeader('Set-Cookie', `archive_dev=${token}; HttpOnly; SameSite=Strict; Path=/${logout ? '; Max-Age=0' : ''}`)
       return res.writeHead(303, { Location: login ? '/admin' : '/' }).end()
+    }
+    if (me) {
+      const clientPrincipal = sessions.has(session)
+        ? { identityProvider: 'github', userId: 'local-owner', userDetails: 'local-owner', userRoles: ['anonymous', 'authenticated', 'owner'] }
+        : null
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ clientPrincipal }))
     }
     if (!publicRoute && !sessions.has(session)) return res.writeHead(401).end()
     serve().catch(next)
