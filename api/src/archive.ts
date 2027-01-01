@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
 import { z } from 'zod'
-import { imagePath, relations, statuses, types, type Draft, type Row, type Publication } from './model'
+import { imagePath, listLimit, projectSections, relations, slugify, stagedPublication, statuses, types,
+  type Card, type Detail, type Draft, type Publication, type PublicationSettings } from './model'
 
 async function inlineImages(body: string) {
   const { fromMarkdown } = await import('mdast-util-from-markdown')
@@ -22,6 +23,28 @@ async function inlineImages(body: string) {
   return [...ids]
 }
 
+const github = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/
+const demo = z.url({ protocol: /^https$/ }).max(2048).refine(url => {
+  const { username, password } = new URL(url)
+  return !username && !password
+})
+const blank = z.literal('')
+const staged = z.strictObject({
+  slug: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).or(blank),
+  includeImage: z.boolean(),
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  displayOrder: z.number().int().min(-100000).max(100000).nullable(),
+  section: z.enum(projectSections).optional(),
+  liveUrl: demo.or(blank).optional(),
+  githubUrl: z.string().regex(github).or(blank).optional(),
+  author: z.string().trim().max(120).optional(),
+  categories: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  publicTags: z.array(z.string().max(60)).max(50).optional(),
+  featured: z.boolean().optional(),
+  seoTitle: z.string().trim().max(300).optional(),
+  seoDescription: z.string().trim().max(2000).optional(),
+})
+
 const fields = z.strictObject({
   title: z.string().trim().min(1).max(300),
   type: z.enum(types),
@@ -32,34 +55,18 @@ const fields = z.strictObject({
   tags: z.array(z.string().trim().min(1).max(60).toLowerCase()).max(50)
     .transform(tags => [...new Set(tags)]),
   links: z.array(z.strictObject({ target: z.uuid(), kind: z.enum(relations) })).max(100),
+  publication: staged.optional(),
 })
 const filters = z.object({
   q: z.string().trim().max(300).default(''),
   type: z.enum(types).optional(),
   status: z.enum(statuses).optional(),
-  tag: z.string().trim().toLowerCase().max(60).optional(),
-  page: z.coerce.number().int().min(0).max(100000).default(0),
+  tags: z.string().max(3000).default('')
+    .transform(tags => [...new Set(tags.split(',').map(t => t.trim().toLowerCase()).filter(Boolean))]),
 })
 
 const base = { revision: z.number().int().positive(), version: z.string().min(1) }
-const publicationRequest = z.discriminatedUnion('action', [
-  z.strictObject({ ...base, action: z.literal('unpublish') }),
-  z.strictObject({
-    ...base, action: z.literal('publish'),
-    slug: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    includeImage: z.boolean(),
-    settings: z.discriminatedUnion('kind', [
-      z.strictObject({
-        kind: z.literal('post'), author: z.string().trim().max(120), featured: z.boolean(),
-        tags: z.array(z.string().max(60)).max(50),
-        categories: z.array(z.string().trim().min(1).max(80)).max(20),
-      }),
-      z.strictObject({ kind: z.literal('upcoming') }),
-      z.strictObject({ kind: z.literal('cloud'), url: z.url({ protocol: /^https$/ }).max(2048) }),
-      z.strictObject({ kind: z.literal('repo'), url: z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/) }),
-    ]),
-  }),
-])
+const publicationRequest = z.strictObject({ ...base, action: z.enum(['publish', 'unpublish']) })
 
 const publicationInfo = sql`json_build_object(
   'slug', p.slug, 'section', p.section, 'publishedAt', p.published_at,
@@ -75,25 +82,41 @@ export function archive(pool: Pool) {
   const db = drizzle(pool)
 
   async function list(query: URLSearchParams) {
-    const { q, type, status, tag, page } = filters.parse(Object.fromEntries(query))
-    const search = sql`websearch_to_tsquery('simple', ${q})`
-    const { rows } = await db.execute<Row>(sql`
-      SELECT id, title, type, status FROM content_items c
+    const { q, type, status, tags } = filters.parse(Object.fromEntries(query))
+    // Also match words that are still being typed.
+    const words = q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+    const search = sql`(websearch_to_tsquery('simple', ${q}) || to_tsquery('simple', ${words.map(w => `'${w}':*`).join(' & ')}))`
+    const { rows } = await db.execute<Record<string, unknown> & Card & { total?: number }>(sql`
+      SELECT c.id, c.title, c.type, c.status, left(c.summary, 200) AS summary, c.updated_at AS "updatedAt",
+        ARRAY(SELECT t.name FROM content_tags ct JOIN tags t ON t.id = ct.tag_id
+          WHERE ct.content_id = c.id ORDER BY t.name) AS tags,
+        count(*) OVER ()::int AS total
+      FROM content_items c
       WHERE true
-        ${q ? sql`AND search_vector @@ ${search}` : sql``}
+        ${words.length ? sql`AND search_vector @@ ${search}` : sql``}
         ${type ? sql`AND type = ${type}` : sql``}
         ${status ? sql`AND status = ${status}` : sql``}
-        ${tag ? sql`AND EXISTS (SELECT FROM content_tags ct JOIN tags t ON t.id = ct.tag_id
-          WHERE ct.content_id = c.id AND t.name = ${tag})` : sql``}
-      ORDER BY ${q ? sql`ts_rank(search_vector, ${search}) DESC,` : sql``} updated_at DESC, id
-      LIMIT 21 OFFSET ${page * 20}`)
-    return { items: rows.slice(0, 20), more: rows.length > 20 }
+        ${tags.length ? sql`AND ${tags.length} = (SELECT count(*) FROM content_tags ct JOIN tags t ON t.id = ct.tag_id
+          WHERE ct.content_id = c.id AND t.name IN (SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)))` : sql``}
+      ORDER BY array_position(${`{${types.join(',')}}`}::text[], c.type),
+        ${words.length ? sql`ts_rank(search_vector, ${search}) DESC,` : sql``} updated_at DESC, id
+      LIMIT ${listLimit}`)
+    const total = rows[0]?.total ?? 0
+    for (const row of rows) delete row.total
+    return { items: rows, total }
+  }
+
+  async function tags() {
+    const { rows } = await db.execute<{ name: string; count: number }>(sql`
+      SELECT t.name, count(*)::int AS count FROM tags t JOIN content_tags ct ON ct.tag_id = t.id
+      GROUP BY t.name ORDER BY count DESC, t.name`)
+    return rows
   }
 
   async function read(id: string, revision?: string) {
     z.uuid().parse(id)
     const version = revision === undefined ? sql`c.revision` : sql`${z.coerce.number().int().positive().parse(revision)}`
-    const { rows } = await db.execute(sql`
+    const { rows } = await db.execute<Detail & Record<string, unknown>>(sql`
       SELECT r.snapshot || jsonb_build_object('id', c.id, 'revision', c.revision, 'status', c.status) AS item,
         c.updated_at::text AS version,
         CASE WHEN c.status='published' THEN p.revision END AS "liveRevision",
@@ -111,13 +134,20 @@ export function archive(pool: Pool) {
       LEFT JOIN publications p ON p.content_id = c.id
       WHERE c.id = ${id} AND r.revision = ${version}`)
     if (!rows.length) throw new ArchiveError(404, 'Record or revision not found.')
+    const { item, publication } = rows[0]
+    if (publication) {
+      item.publication ??= stagedPublication(publication)
+      if (item.cover === undefined && publication.imageId) {
+        item.cover = { id: publication.imageId, alt: publication.metadata.alt ?? '' }
+      }
+    }
     return rows[0]
   }
 
   async function publish(id: string, input: unknown) {
     z.uuid().parse(id)
     const parsed = publicationRequest.safeParse(input)
-    if (!parsed.success) throw new ArchiveError(400, 'Check the slug, publication fields and project URL.')
+    if (!parsed.success) throw new ArchiveError(400, 'Reload the record and review it again.')
     const data = parsed.data
     return db.transaction(async tx => {
       const { rows } = await tx.execute<{
@@ -137,23 +167,29 @@ export function archive(pool: Pool) {
         await tx.execute(sql`UPDATE content_items SET status='draft',updated_at=clock_timestamp() WHERE id=${id}`)
         return { status: 'draft' }
       }
-      const { settings, slug } = data
-      const post = settings.kind === 'post'
-      if (item.status === 'archived' || item.type !== (post ? 'post' : 'project')) {
+      const post = item.type === 'post'
+      if (item.status === 'archived' || (!post && item.type !== 'project')) {
         throw new ArchiveError(400, 'Only active posts and projects can be published.')
       }
       if (!item.summary.trim() || (post && !item.body.trim())) {
         throw new ArchiveError(400, 'A summary is required, and posts must have a body.')
       }
-      if (previous && previous.slug !== slug) throw new ArchiveError(409, 'The existing public slug must be preserved.')
-      const imageId = post && item.cover !== undefined ? item.cover?.id : previous?.imageId
-      if (data.includeImage && !imageId) throw new ArchiveError(400, 'No approved image is available.')
+      const settings: PublicationSettings = item.publication ?? (previous ? stagedPublication(previous)
+        : { slug: '', includeImage: true, publishedAt: null, displayOrder: null })
+      // A public URL never changes once it has been reserved.
+      const slug = previous?.slug ?? (settings.slug || slugify(item.title))
+      if (!slug) throw new ArchiveError(400, 'Add a public slug in Publication details.')
+      const cover = item.cover !== undefined ? item.cover
+        : previous?.imageId ? { id: previous.imageId, alt: previous.metadata.alt ?? '' } : null
+      const imageId = settings.includeImage && cover ? cover.id : null
 
-      const section = post ? 'post' : settings.kind === 'upcoming' ? 'upcoming' : 'project'
-      const metadata: Record<string, unknown> = { alt: previous?.metadata.alt }
+      const kind = settings.section ?? 'upcoming'
+      const section = post ? 'post' : kind === 'upcoming' ? 'upcoming' : 'project'
+      const metadata: Record<string, unknown> = { alt: cover?.alt }
       if (post) {
-        if (settings.tags.some(tag => !item.tags.includes(tag))) throw new ArchiveError(400, 'Choose tags from the saved post.')
-        const categories = settings.categories.map(title => {
+        const tags = settings.publicTags ?? []
+        if (tags.some(tag => !item.tags.includes(tag))) throw new ArchiveError(400, 'Choose public tags from the saved post.')
+        const categories = (settings.categories ?? []).map(title => {
           const existing = previous?.metadata.categories?.find(c => c.title === title)
           if (existing) return existing
           const key = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -161,26 +197,26 @@ export function archive(pool: Pool) {
           return { title, slug: key, _id: key }
         })
         Object.assign(metadata, previous?.section === 'post' ? previous.metadata : {}, {
-          alt: data.includeImage ? item.cover?.alt ?? previous?.metadata.alt : undefined,
+          alt: imageId ? cover?.alt : undefined,
           inlineImages: await inlineImages(item.body),
-          author: settings.author, featured: settings.featured, tags: settings.tags, categories,
+          author: settings.author ?? '', featured: !!settings.featured, tags, categories,
+          seoTitle: settings.seoTitle || undefined, seoDescription: settings.seoDescription || undefined,
           updatedAt: previous ? new Date().toISOString() : undefined,
         })
-      } else if (settings.kind !== 'upcoming') {
-        if (settings.kind === 'cloud') {
-          const url = new URL(settings.url)
-          if (url.username || url.password) throw new ArchiveError(400, 'Demo URLs cannot contain credentials.')
-          metadata.liveUrl = url.href
-        } else {
-          metadata.githubUrl = settings.url.replace(/\/$/, '')
-        }
-        metadata.projectType = settings.kind
+      } else if (kind === 'cloud') {
+        if (!settings.liveUrl) throw new ArchiveError(400, 'Add an HTTPS demo URL in Publication details.')
+        Object.assign(metadata, { projectType: kind, liveUrl: new URL(settings.liveUrl).href })
+      } else if (kind === 'repo') {
+        if (!settings.githubUrl) throw new ArchiveError(400, 'Add a GitHub repository URL in Publication details.')
+        Object.assign(metadata, { projectType: kind, githubUrl: settings.githubUrl.replace(/\/$/, '') })
       }
       await tx.execute(sql`
-        INSERT INTO publications(content_id,revision,section,slug,published_at,metadata,image_id)
-        VALUES (${id},${data.revision},${section},${slug},now(),${JSON.stringify(metadata)},
-          ${data.includeImage ? imageId : null})
+        INSERT INTO publications(content_id,revision,section,slug,published_at,display_order,metadata,image_id)
+        VALUES (${id},${data.revision},${section},${slug},
+          coalesce(${settings.publishedAt ?? previous?.publishedAt ?? null}::timestamptz, now()),
+          ${settings.displayOrder},${JSON.stringify(metadata)},${imageId})
         ON CONFLICT (content_id) DO UPDATE SET revision=excluded.revision,section=excluded.section,
+          published_at=excluded.published_at,display_order=excluded.display_order,
           metadata=excluded.metadata,image_id=excluded.image_id`)
       await tx.execute(sql`UPDATE content_items SET status='published',updated_at=clock_timestamp() WHERE id=${id}`)
       return { status: 'published' }
@@ -188,16 +224,32 @@ export function archive(pool: Pool) {
   }
 
   async function save(input: unknown, id?: string) {
-    const data: Draft & { revision?: number; version?: string } = id
-      ? fields.extend({ revision: base.revision, version: base.version.optional() }).parse(input)
-      : fields.parse(input)
+    const parsed = (id ? fields.extend({ revision: base.revision, version: base.version.optional() }) : fields).safeParse(input)
+    if (!parsed.success) {
+      if (parsed.error.issues.some(issue => issue.path[0] === 'publication')) {
+        throw new ArchiveError(400, 'Check the publication details. Demo URLs must use HTTPS, repository URLs look like ' +
+          'https://github.com/owner/repository, and slugs use lowercase letters, numbers and hyphens.')
+      }
+      throw parsed.error
+    }
+    const data: Draft & { revision?: number; version?: string } = parsed.data
     if (id) z.uuid().parse(id)
     const { title, type, status, summary, body, tags, links } = data
     if (!id && status === 'published') throw new ArchiveError(400, 'Publication requires explicit approval.')
     const snapshot: Draft = { title, type, status, summary, body, tags, links }
-    if (type === 'post') {
+    if (type === 'post' || type === 'project') {
+      const post = type === 'post'
       snapshot.cover = data.cover
-      const ids = new Set(await inlineImages(body))
+      if (data.publication) {
+        const { slug, includeImage, publishedAt, displayOrder, section, liveUrl, githubUrl, ...article } = data.publication
+        if (post && article.publicTags?.some(tag => !tags.includes(tag))) {
+          throw new ArchiveError(400, "Choose public tags from the record's tags.")
+        }
+        snapshot.publication = { slug, includeImage, publishedAt, displayOrder,
+          ...(post ? article : { section, liveUrl, githubUrl }) }
+      }
+      // Project notes are never public, so only posts track inline images.
+      const ids = new Set(post ? await inlineImages(body) : [])
       if (data.cover) ids.add(data.cover.id)
       if (ids.size) {
         const images = await db.execute(sql`SELECT id FROM assets WHERE id IN
@@ -270,5 +322,5 @@ export function archive(pool: Pool) {
     })
   }
 
-  return { list, read, save, publish, remove }
+  return { list, tags, read, save, publish, remove }
 }

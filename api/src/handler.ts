@@ -36,9 +36,11 @@ export async function handler(req: HttpRequest, context: InvocationContext): Pro
   if (!isOwner(req.headers.get('x-ms-client-principal'))) return failure(403, 'Owner sign-in required.')
   const { id, resource = 'records' } = req.params
   const media = resource === 'media'
-  if (!media && resource !== 'records') return failure(404, 'Not found.')
+  const tags = resource === 'tags'
+  if (!media && !tags && resource !== 'records') return failure(404, 'Not found.')
   const mime = req.headers.get('content-type')?.split(';')[0] ?? ''
   if (media && req.method !== (id ? 'GET' : 'POST')) return failure(405, 'Method not allowed.')
+  if (tags && (id || req.method !== 'GET')) return failure(405, 'Method not allowed.')
   if (req.method !== 'GET') {
     if (req.method !== 'POST' && !(id && ['PUT', 'DELETE'].includes(req.method))) return failure(405, 'Method not allowed.')
     if (!process.env.ARCHIVE_ORIGIN || req.headers.get('origin') !== process.env.ARCHIVE_ORIGIN) {
@@ -54,6 +56,7 @@ export async function handler(req: HttpRequest, context: InvocationContext): Pro
       return { headers, ...await uploadImage(database(), Buffer.from(await req.arrayBuffer()), mime) }
     }
     const store = archive(database())
+    if (tags) return { headers, jsonBody: await store.tags() }
     if (req.method === 'GET') {
       const jsonBody = id ? await store.read(id, req.query.get('revision') ?? undefined) : await store.list(req.query)
       return { headers, jsonBody }
