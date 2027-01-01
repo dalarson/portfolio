@@ -54,7 +54,7 @@ function Gate() {
     </Stack> : anonymous && import.meta.env.DEV ? <LocalSignIn />
       : <Stack align="center" mt="xl">
         <Title order={1}>Private archive</Title>
-        <Text>Redirecting to GitHub sign-in…</Text>
+        <Text>{anonymous ? 'Redirecting to GitHub sign-in…' : 'Checking sign-in…'}</Text>
       </Stack>}
   </main>
 }
